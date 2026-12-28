@@ -44,10 +44,8 @@
 		t.alarm_status
 	</sql>
 	
-	<select id="pageList" resultMap="XxlJobLog">
-		SELECT <include refid="Base_Column_List" />
-		FROM xxl_job_log AS t
-		<trim prefix="WHERE" prefixOverrides="AND | OR" >
+	<sql id="Page_Filter">
+		<where>
 			<if test="jobGroup gt 0">
 				AND t.job_group = #{jobGroup}
 			</if>
@@ -73,41 +71,21 @@
 				AND t.trigger_code = 200
 				AND t.handle_code = 0
 			</if>
-		</trim>
+		</where>
+	</sql>
+
+	<select id="pageList" resultMap="XxlJobLog">
+		SELECT <include refid="Base_Column_List" />
+		FROM xxl_job_log AS t
+		<include refid="Page_Filter" />
 		ORDER BY t.id DESC
-		LIMIT #{offset}, #{pagesize}
+		LIMIT #{pagesize} OFFSET #{offset}
 	</select>
 	
 	<select id="pageListCount" resultType="int">
 		SELECT count(1)
 		FROM xxl_job_log AS t
-		<trim prefix="WHERE" prefixOverrides="AND | OR" >
-			<if test="jobGroup gt 0">
-				AND t.job_group = #{jobGroup}
-			</if>
-			<if test="jobId gt 0">
-				AND t.job_id = #{jobId}
-			</if>
-			<if test="triggerTimeStart != null">
-				AND t.trigger_time <![CDATA[ >= ]]> #{triggerTimeStart}
-			</if>
-			<if test="triggerTimeEnd != null">
-				AND t.trigger_time <![CDATA[ <= ]]> #{triggerTimeEnd}
-			</if>
-			<if test="logStatus == 1" >
-				AND t.handle_code = 200
-			</if>
-			<if test="logStatus == 2" >
-				AND (
-					t.trigger_code NOT IN (0, 200) OR
-					t.handle_code NOT IN (0, 200)
-				)
-			</if>
-			<if test="logStatus == 3" >
-				AND t.trigger_code = 200
-				AND t.handle_code = 0
-			</if>
-		</trim>
+		<include refid="Page_Filter" />
 	</select>
 	
 	<select id="load" parameterType="java.lang.Long" resultMap="XxlJobLog">
@@ -117,13 +95,13 @@
 	</select>
 
 	
-	<insert id="save" parameterType="com.xxl.job.admin.business.model.XxlJobLog" useGeneratedKeys="true" keyProperty="id" >
+	<insert id="save" parameterType="com.xxl.job.admin.business.model.XxlJobLog" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
 		INSERT INTO xxl_job_log (
-			`job_group`,
-			`job_id`,
-			`trigger_time`,
-			`trigger_code`,
-			`handle_code`
+			job_group,
+			job_id,
+			trigger_time,
+			trigger_code,
+			handle_code
 		) VALUES (
 			#{jobGroup},
 			#{jobId},
@@ -131,35 +109,32 @@
 			#{triggerCode},
 			#{handleCode}
 		);
-		<!--<selectKey resultType="java.lang.Integer" order="AFTER" keyProperty="id">
-			SELECT LAST_INSERT_ID() 
-		</selectKey>-->
 	</insert>
 
 	<update id="updateTriggerInfo" >
 		UPDATE xxl_job_log
 		SET
-			`trigger_time`= #{triggerTime},
-			`trigger_code`= #{triggerCode},
-			`trigger_msg`= #{triggerMsg},
-			`executor_address`= #{executorAddress},
-			`executor_handler`=#{executorHandler},
-			`executor_param`= #{executorParam},
-			`executor_sharding_param`= #{executorShardingParam},
-			`executor_fail_retry_count`= #{executorFailRetryCount}
-		WHERE `id`= #{id}
+			trigger_time = #{triggerTime},
+			trigger_code = #{triggerCode},
+			trigger_msg = #{triggerMsg},
+			executor_address = #{executorAddress},
+			executor_handler = #{executorHandler},
+			executor_param = #{executorParam},
+			executor_sharding_param = #{executorShardingParam},
+			executor_fail_retry_count = #{executorFailRetryCount}
+		WHERE id = #{id}
 	</update>
 
 	<update id="updateHandleInfo">
 		UPDATE xxl_job_log
-		SET 
-			`handle_time`= #{handleTime}, 
-			`handle_code`= #{handleCode},
-			`handle_msg`= #{handleMsg}
+		SET
+			handle_time = #{handleTime},
+			handle_code = #{handleCode},
+			handle_msg = #{handleMsg}
 			<if test="handleCode == 200">
-			,`alarm_status`= 1
+			,alarm_status = 1
 			</if>
-		WHERE `id`= #{id}
+		WHERE id = #{id}
 	</update>
 	
 	<delete id="delete" >
@@ -167,58 +142,50 @@
 		WHERE job_id = #{jobId}
 	</delete>
 
-    <!--<select id="triggerCountByDay" resultType="java.util.Map" >
-		SELECT
-			DATE_FORMAT(trigger_time,'%Y-%m-%d') triggerDay,
-			COUNT(handle_code) triggerDayCount,
-			SUM(CASE WHEN (trigger_code in (0, 200) and handle_code = 0) then 1 else 0 end) as triggerDayCountRunning,
-			SUM(CASE WHEN handle_code = 200 then 1 else 0 end) as triggerDayCountSuc
-		FROM xxl_job_log
-		WHERE trigger_time BETWEEN #{from} and #{to}
-		GROUP BY triggerDay
-		ORDER BY triggerDay
-    </select>-->
+	<resultMap id="ReportCounts" type="com.xxl.job.admin.business.model.dto.LogReportCounts">
+		<constructor>
+			<arg column="total_count" javaType="_long"/>
+			<arg column="running_count" javaType="_long"/>
+			<arg column="success_count" javaType="_long"/>
+		</constructor>
+	</resultMap>
 
-    <select id="findLogReport" resultType="java.util.Map" >
-		SELECT
-			IFNULL(COUNT(handle_code),0) triggerDayCount,
-			IFNULL(SUM(CASE WHEN (trigger_code in (0, 200) and handle_code = 0) then 1 else 0 end),0) as triggerDayCountRunning,
-			IFNULL(SUM(CASE WHEN handle_code = 200 then 1 else 0 end),0) as triggerDayCountSuc
+	<select id="findLogReport" resultMap="ReportCounts">
+		SELECT COUNT(*) AS total_count,
+			COUNT(CASE WHEN trigger_code IN (0, 200) AND handle_code = 0 THEN 1 END) AS running_count,
+			COUNT(CASE WHEN handle_code = 200 THEN 1 END) AS success_count
 		FROM xxl_job_log
-		WHERE trigger_time BETWEEN #{from} and #{to}
-    </select>
+		WHERE trigger_time >= #{from} AND trigger_time &lt; #{to}
+	</select>
+
+	<sql id="Clear_Scope">
+		<if test="jobGroup gt 0">
+			AND job_group = #{jobGroup}
+		</if>
+		<if test="jobId gt 0">
+			AND job_id = #{jobId}
+		</if>
+	</sql>
 
 	<select id="findClearLogIds" resultType="long" >
 		SELECT id FROM xxl_job_log
-		<trim prefix="WHERE" prefixOverrides="AND | OR" >
-			<if test="jobGroup gt 0">
-				AND job_group = #{jobGroup}
-			</if>
-			<if test="jobId gt 0">
-				AND job_id = #{jobId}
-			</if>
+		<where>
+			<include refid="Clear_Scope" />
 			<if test="clearBeforeTime != null">
 				AND trigger_time <![CDATA[ <= ]]> #{clearBeforeTime}
 			</if>
 			<if test="clearBeforeNum gt 0">
-				AND id NOT in(
-				SELECT id FROM(
-				SELECT id FROM xxl_job_log AS t
-				<trim prefix="WHERE" prefixOverrides="AND | OR" >
-					<if test="jobGroup gt 0">
-						AND t.job_group = #{jobGroup}
-					</if>
-					<if test="jobId gt 0">
-						AND t.job_id = #{jobId}
-					</if>
-				</trim>
-				ORDER BY t.trigger_time desc
-				LIMIT 0, #{clearBeforeNum}
-				) t1
+				AND id NOT IN (
+					SELECT id FROM (
+						SELECT id FROM xxl_job_log
+						<where><include refid="Clear_Scope" /></where>
+						ORDER BY CASE WHEN trigger_time IS NULL THEN 1 ELSE 0 END, trigger_time DESC, id DESC
+						LIMIT #{clearBeforeNum}
+					) kept
 				)
 			</if>
-		</trim>
-		order by id asc
+		</where>
+		ORDER BY id ASC
 		LIMIT #{pagesize}
 	</select>
 
@@ -231,10 +198,10 @@
 	</delete>
 
 	<select id="findFailJobLogIds" resultType="long" >
-		SELECT id FROM `xxl_job_log`
-		WHERE `alarm_status` = 0
-			AND `handle_code` != 200
-			AND (`handle_code` != 0 OR `trigger_code` NOT IN (0, 200))
+		SELECT id FROM xxl_job_log
+		WHERE alarm_status = 0
+			AND handle_code != 200
+			AND (handle_code != 0 OR trigger_code NOT IN (0, 200))
 		ORDER BY id ASC
 		LIMIT #{pagesize}
 	</select>
@@ -242,8 +209,8 @@
 	<update id="updateAlarmStatus" >
 		UPDATE xxl_job_log
 		SET
-			`alarm_status` = #{newAlarmStatus}
-		WHERE `id`= #{logId} AND `alarm_status` = #{oldAlarmStatus}
+			alarm_status = #{newAlarmStatus}
+		WHERE id = #{logId} AND alarm_status = #{oldAlarmStatus}
 	</update>
 
 	<select id="findLostJobIds" resultType="long" >

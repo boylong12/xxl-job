@@ -75,6 +75,14 @@ XXL-JOB 是一个开源且免费项目，其正在进行的开发完全得益于
 - [中文文档](https://www.xuxueli.com/xxl-job/)
 - [English Documentation](https://www.xuxueli.com/xxl-job/en/)
 
+### 调度数据库 / Scheduling database
+同一 Admin JAR 和镜像支持 MySQL 8.0+（默认）或 PostgreSQL 18+，每个集群只连接一个可写主库。3.5.0 MySQL 用户备份后仅替换 Admin，无需升级 SQL；切换 JDBC URL 不会迁移数据。新建库请按[中文部署说明](doc/XXL-JOB官方文档.md)选择全量脚本。
+
+The same Admin JAR and image support MySQL 8.0+ (default) or PostgreSQL 18+. Use one writable primary per cluster. Back up an existing 3.5.0 MySQL installation and replace only Admin; no DDL is needed. Changing the JDBC URL does not migrate data. See the [English deployment guide](doc/XXL-JOB-English-Documentation.md).
+
+- [初始化与权限 / Schema and grants](doc/db/README.md) · [Docker Compose](docker/README.md)
+- [集成测试 / Integration tests](doc/db/testing.md) · [合并与发布门槛 / Required checks](.github/workflows/README.md) — MySQL 8.0, MySQL 8.4, PostgreSQL 18
+
 
 ## Communication    
 - [社区交流](https://www.xuxueli.com/page/community.html)
@@ -103,7 +111,7 @@ XXL-JOB 是一个开源且免费项目，其正在进行的开发完全得益于
 - 20、脚本任务：支持以GLUE模式开发和运行脚本任务，包括Shell、Python、NodeJS、PHP、PowerShell等类型脚本;
 - 21、命令行任务：原生提供通用命令行任务Handler（Bean任务，"CommandJobHandler"）；业务方只需要提供命令行即可；
 - 22、任务依赖：支持配置子任务依赖，当父任务执行结束且执行成功后将会主动触发一次子任务的执行, 多个子任务用逗号分隔；
-- 23、一致性：“调度中心”通过DB锁保证集群分布式调度的一致性, 一次任务调度只会触发一次执行；
+- 23、一致性：调度中心通过数据库行锁协调集群调度；事务回滚不能撤回已发出的请求，任务应支持幂等执行；
 - 24、自定义任务参数：支持在线配置调度任务入参，即时生效；
 - 25、调度线程池：调度系统多线程触发调度运行，确保调度精确执行，不被堵塞；
 - 26、数据加密：调度中心和执行器之间的通讯进行数据加密，提升调度信息安全性；

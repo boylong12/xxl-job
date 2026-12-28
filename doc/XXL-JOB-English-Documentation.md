@@ -817,23 +817,24 @@ Source repository address | Release Download
 - [Gitter](https://gitter.im/xuxueli/xxl-job)
 
 ### 1.5 Environment
-- JDK：1.8+
-- Mysql：5.7+
+- JDK 17+
+- MySQL 8.0+ (default) or PostgreSQL 18+. The CI matrix covers MySQL 8.0, MySQL 8.4 and PostgreSQL 18.
 - Maven：3+
 
 
 ## 2. Quick Start
 
-### 2.1 Init database
-Please download project source code，get db scripts and execute, it will generate 16 tables if succeed.
+### 2.1 Initialize the scheduling database
+One Admin JAR and image include both drivers. All nodes of a cluster must use the same writable primary, database and schema. Do not mix vendors or route reads to a replica. Changing the connection does not migrate data.
 
-The relative path of db scripts is as follows:
+For a new deployment, have the DBA run **one** full script against an empty target. Verify the eight tables, indexes, sample data and `schedule_lock` row. Full scripts are not upgrade or repair scripts.
 
-    /xxl-job/doc/db/tables_xxl_job.sql
+- MySQL: run [tables_xxl_job.sql](db/tables_xxl_job.sql) for `xxl_job`. Grant the runtime account connection and table read/write access.
+- PostgreSQL: create `xxl_job`, connect to it and check `SELECT current_database(), current_schema();`. Use the effective default schema (normally `public`), or create `scheduler` first and run `SET search_path TO scheduler;` in the initialization session. Verify the target, then run `\i doc/db/tables_xxl_job_postgresql.sql` in the same `psql` session started from the repository root. The [script](db/tables_xxl_job_postgresql.sql) needs no extensions. Grant `CONNECT` on the database, `USAGE` on the schema and sequences, and `SELECT/INSERT/UPDATE/DELETE` on the tables. Admin needs no DDL privileges. See [schema setup and grants](db/README.md).
 
-The xxl-job-admin can be deployed as a cluster,all nodes of the cluster must connect to the same mysql instance.
+**In-place upgrade from 3.5.0 on MySQL:** back up the database and configuration, verify recovery and retain the old binaries. During a maintenance window, stop the old Admin nodes and replace only Admin. Keep the original connection settings and executor names. No DDL, reinitialization or data conversion is needed. Check startup diagnostics, historical jobs and logs, registration, dispatch and callbacks. To roll back, stop the new nodes and restore the previous application and configuration without reverse DDL.
 
-If mysql instances is deployed in master-slave mode,all nodes of the cluster must connect to master instace.
+**PostgreSQL recovery:** if deployment fails, stop the new nodes and preserve the volume. Have the DBA repair the target or restore a verified backup. A MySQL-only release cannot run against PostgreSQL.
 
 ### 2.2 Compile
 Source code is organized by maven,unzip it and structure is as follows:
@@ -856,15 +857,23 @@ Configure file’s path of schedule center is as follows:
 /xxl-job/xxl-job-admin/src/main/resources/application.properties
 ```
 
-The concrete contet describe as follows:
+Select one URL matching section 2.1, substitute your host and runtime account, and inject the password through the environment. Spring infers the driver from the URL; Admin identifies the vendor from the connection. Existing MySQL installations may keep `spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver`. For PostgreSQL, remove that override everywhere or set it to `org.postgresql.Driver`.
 
-```
-### JDBC connection info of schedule center：keep Consistent with chapter 2.1
+```properties
+# MySQL (default)
 spring.datasource.url=jdbc:mysql://127.0.0.1:3306/xxl_job?useUnicode=true&characterEncoding=UTF-8&autoReconnect=true&serverTimezone=Asia/Shanghai
-spring.datasource.username=root
-spring.datasource.password=root_pwd
-spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
+# PostgreSQL: replace the URL above. Specify only one pre-initialized custom schema.
+# spring.datasource.url=jdbc:postgresql://127.0.0.1:5432/xxl_job
+# spring.datasource.url=jdbc:postgresql://127.0.0.1:5432/xxl_job?currentSchema=scheduler
+spring.datasource.username=xxl_job_app
+spring.datasource.password=${XXL_JOB_DB_PASSWORD}
+```
 
+Align the JVM (e.g. `-Duser.timezone=Asia/Shanghai`), JDBC mapping and database session time zones on all nodes. Check `SELECT @@session.time_zone, @@system_time_zone;` on MySQL or `SHOW TimeZone;` on PostgreSQL. Daily reports include local midnight and exclude the next midnight. Only heartbeats strictly before the cutoff expire.
+
+Check the startup log for vendor, actual version, database/schema and JVM/session time zones. It should not contain the full JDBC URL or password. Older versions raise a warning and proceed to the remaining checks; newer versions are not rejected solely by version, but are not automatically verified. Connection failure, an unknown vendor, an inaccessible explicit schema, or missing required tables, columns, constraints or lock row prevent background threads from starting. Check the driver, network, credentials, target and grants first. Initialize only empty targets; ask the DBA to repair existing ones. Admin does not repair the database or fall back to another target.
+
+```properties
 ### Alarm mailbox
 spring.mail.host=smtp.qq.com
 spring.mail.port=25
@@ -876,10 +885,6 @@ spring.mail.properties.mail.smtp.starttls.enable=true
 spring.mail.properties.mail.smtp.starttls.required=true
 spring.mail.properties.mail.smtp.socketFactory.class=javax.net.ssl.SSLSocketFactory
 
-### Login account
-xxl.job.login.username=admin
-xxl.job.login.password=123456
-
 ### TOKEN used for communication between the executor and schedule center, enabled if it’s not null
 xxl.job.accessToken=
 
@@ -889,7 +894,7 @@ xxl.job.i18n=zh_CN
 ```
 
 #### Step 2:Deploy:
-If you has finished step 1,then you can compile the project in maven and deploy the war package to tomcat.
+Run `mvn clean package` from the repository root and start the executable Admin JAR with the selected configuration.
 the url to visit is :http://localhost:8080 (this address will be used by executor and use it as callback url),the index page after login in is as follow
 
 ![index page after login in](https://www.xuxueli.com/project/static/xxl-job/images/img_6yC0.png "index page after login in")
@@ -902,6 +907,16 @@ xxl-job-admin can be deployed as a cluster to improve system availability.
 Prerequisites for cluster is to keep all node configuration(db and login account info) consistent with each other. Different xxl-job-admin cluster distinguish with each other by db configuration.
 
 xxl-job-admin can be visited through nginx proxy and configure a domain for nginx,and the domain url can be configured as the executor’s callback url.
+
+#### Docker Compose
+After packaging, enter `docker/`, configure credentials and storage as described in the [Docker guide](../docker/README.md), then choose one stack. Both use the same Admin image and sample executor. Only empty data directories are initialized; restarting with the same volume does not rerun the scripts.
+
+```sh
+# MySQL 8.4 (default, existing .env)
+docker compose up -d --build
+# OR PostgreSQL 18 (copy .env.postgresql.example outside the repository and set both passwords first)
+docker compose --env-file "$HOME/xxl-job-pg.env" -f docker-compose-postgresql.yml up -d --build
+```
 
 ### 2.4 Configur and Deploy "xxl-job-executor-example"
 
@@ -1209,21 +1224,8 @@ Click the delete button on the right side of the task,the task will be deteted.
     - /xxl-job-core :common core Jar
     - /xxl-job-executor-samples :executor，Demo project（you can develop on this demo project or adjust your own exist project to executor project)
 
-### 5.2 configure database
-XXL-JOB schedule module is implemented based on Quartz cluster,it’s “database” is extended based on Quartz’s 11 mysql tables.
-
-XXL-JOB custom Quartz table structure prefix(XXL_JOB_QRTZ_).
-
-![输入图片说明](https://www.xuxueli.com/project/static/xxl-job/images/img_bNwm.png "在这里输入图片标题")
-
-The added tables as shown below:
-    - XXL_JOB_QRTZ_TRIGGER_GROUP:executor basic table, maintain the info about the executor;
-    - XXL_JOB_QRTZ_TRIGGER_REGISTRY:executor register table, maintain addressed of online executors and schedule center machines.
-    - XXL_JOB_QRTZ_TRIGGER_INFO:schedule extend table,it is used to save XXL-JOB schedule extended info,such as task group,task name,machine address,executor,input params of task and alarm email and so on.
-    - XXL_JOB_QRTZ_TRIGGER_LOG:schedule log table,it is used to save XXL-JOB task’s histry schedule info,such as :schedule result,execution result,input param of scheduled task,scheduled machine and executor and so on.
-    - XXL_JOB_QRTZ_TRIGGER_LOGGLUE:schedule log table,it is used to save XXL-JOB task’s histry schedule info,such as :schedule result,execution result,input param of scheduled task,scheduled machine and executor and so on.
-
-So XXL-JOB database total has 16 tables.
+### 5.2 Scheduling database
+The scheduler uses eight tables on either database: `xxl_job_group` (executors), `xxl_job_registry` (heartbeats), `xxl_job_info` (jobs), `xxl_job_lock` (scheduling lock), `xxl_job_log` (runs), `xxl_job_log_report` (daily counts), `xxl_job_logglue` (GLUE history) and `xxl_job_user` (accounts).
 
 ### 5.3 Architecture design
 #### 5.3.1 Design target
@@ -1259,16 +1261,7 @@ Under Quartz develop,task logic often was maintained by QuartzJobBean, couple is
 This call module is like RPC,RemoteHttpJobBean provide call proxy functionality,the executor is provided as remote service.
 
 #### 5.4.3 Schedule Center HA（Cluster）
-It is based on Quartz cluster，databse use Mysql；while QUARTZ task schedule is used in Clustered Distributed Concurrent Environment,all nodes will report task info and store into database.it will fetch trigger from database while execute task,if trigger name and execute time is the same only one node will execute the task.
-
-```
-# for cluster
-org.quartz.jobStore.tablePrefix = XXL_JOB_QRTZ_
-org.quartz.scheduler.instanceId: AUTO
-org.quartz.jobStore.class: org.quartz.impl.jdbcjobstore.JobStoreTX
-org.quartz.jobStore.isClustered: true
-org.quartz.jobStore.clusterCheckinInterval: 1000
-```
+All nodes share one writable MySQL or PostgreSQL primary. A node must lock the `schedule_lock` row in `xxl_job_lock` within a transaction before scanning and advancing jobs. Without the lock it skips that round. Rollback cannot recall dispatched requests or remove work already queued in memory. Make handlers idempotent. See [cluster operations](db/cluster.md).
 
 #### 5.4.4 Schedule threadpool
 Default threads in the threadpool is 10 so it can avoid task schedule delay because of single thread block.

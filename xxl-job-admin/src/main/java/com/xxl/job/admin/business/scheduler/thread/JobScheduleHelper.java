@@ -10,8 +10,8 @@ import com.xxl.tool.core.CollectionTool;
 import com.xxl.tool.core.MapTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.transaction.TransactionStatus;
-import org.springframework.transaction.support.DefaultTransactionDefinition;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -65,112 +65,21 @@ public class JobScheduleHelper {
 
                 // pre-read count: treadpool-size * 10 (trigger-qps: 1000ms / 100ms each trigger cost)
                 int preReadCount = (XxlJobAdminBootstrap.getInstance().getTriggerPoolFastMax() + XxlJobAdminBootstrap.getInstance().getTriggerPoolSlowMax()) * 10;
+                TransactionTemplate transaction = new TransactionTemplate(XxlJobAdminBootstrap.getInstance().getTransactionManager());
 
                 // do schedule
                 while (!scheduleThreadToStop) {
 
                     // param
                     long start = System.currentTimeMillis();
-                    boolean preReadSuc = true;
-
-                    // transaction start
-                    TransactionStatus transactionStatus = null;
+                    boolean preReadSuc = false;
                     try {
-                        transactionStatus = XxlJobAdminBootstrap.getInstance().getTransactionManager().getTransaction(new DefaultTransactionDefinition());
-                        // 1、job lock
-                        String lockedRecord = XxlJobAdminBootstrap.getInstance().getXxlJobLockMapper().scheduleLock();
-                        long nowTime = System.currentTimeMillis();
-
-                        // scan and process job
-                        List<XxlJobInfo> scheduleList = XxlJobAdminBootstrap.getInstance().getXxlJobInfoMapper().scheduleJobQuery(nowTime + PRE_READ_MS, preReadCount);
-                        if (CollectionTool.isNotEmpty(scheduleList)) {
-
-                            // 2、push time-ring
-                            for (XxlJobInfo jobInfo: scheduleList) {
-
-                                // time-ring jump
-                                if (nowTime > jobInfo.getTriggerNextTime() + PRE_READ_MS) {
-                                    // 2.1、trigger-expire > 5s：pass && make next-trigger-time
-
-                                    // 1、misfire handle
-                                    MisfireStrategyEnum misfireStrategyEnum = MisfireStrategyEnum.match(jobInfo.getMisfireStrategy(), MisfireStrategyEnum.DO_NOTHING);
-                                    misfireStrategyEnum.getMisfireHandler().handle(jobInfo.getId());
-
-                                    // 2、fresh next
-                                    refreshNextTriggerTime(jobInfo, new Date());
-
-                                } else if (nowTime >= jobInfo.getTriggerNextTime()) {
-                                    // 2.2、trigger-expire < 5s：direct-trigger && make next-trigger-time
-
-                                    // 1、trigger direct
-                                    XxlJobAdminBootstrap.getInstance().getJobTriggerPoolHelper().trigger(jobInfo.getId(), TriggerTypeEnum.CRON, -1, null, null, null);
-                                    logger.debug(">>>>>>>>>>> xxl-job, schedule expire, direct trigger : jobId = " + jobInfo.getId() );
-
-                                    // 2、fresh next
-                                    refreshNextTriggerTime(jobInfo, new Date());
-
-                                    // next-trigger-time in 5s, pre-read again
-                                    if (jobInfo.getTriggerStatus()== TriggerStatus.RUNNING.getValue() && nowTime + PRE_READ_MS > jobInfo.getTriggerNextTime()) {
-
-                                        // 1、make ring second
-                                        int ringSecond = (int)((jobInfo.getTriggerNextTime()/1000)%60);
-
-                                        // 2、push time ring (pre read)
-                                        pushTimeRing(ringSecond, jobInfo.getId());
-                                        logger.debug(">>>>>>>>>>> xxl-job, schedule pre-read, push trigger : jobId = " + jobInfo.getId() );
-
-                                        // 3、fresh next
-                                        refreshNextTriggerTime(jobInfo, new Date(jobInfo.getTriggerNextTime()));
-
-                                    }
-
-                                } else {
-                                    // 2.3、trigger-pre-read：time-ring trigger && make next-trigger-time
-
-                                    // 1、make ring second
-                                    int ringSecond = (int)((jobInfo.getTriggerNextTime()/1000)%60);
-
-                                    // 2、push time ring
-                                    pushTimeRing(ringSecond, jobInfo.getId());
-                                    logger.debug(">>>>>>>>>>> xxl-job, schedule normal, push trigger : jobId = " + jobInfo.getId() );
-
-                                    // 3、fresh next
-                                    refreshNextTriggerTime(jobInfo, new Date(jobInfo.getTriggerNextTime()));
-
-                                }
-
-                            }
-
-                            // 3、update trigger info
-                            /*for (XxlJobInfo jobInfo: scheduleList) {
-                                XxlJobAdminBootstrap.getInstance().getXxlJobInfoMapper().scheduleUpdate(jobInfo);
-                            }*/
-                            int batchSize = XxlJobAdminBootstrap.getInstance().getScheduleBatchSize();
-                            List<List<XxlJobInfo>> scheduleListBatches = CollectionTool.split(scheduleList, batchSize);
-                            for (List<XxlJobInfo> scheduleListBatch : scheduleListBatches) {
-                                int totalAffected = XxlJobAdminBootstrap.getInstance().getXxlJobInfoMapper().scheduleBatchUpdate(scheduleListBatch);
-                                logger.debug(">>>>>>>>>>> xxl-job, JobScheduleHelper scheduleBatchUpdate records:" + totalAffected);
-                            }
-
-                        } else {
-                            preReadSuc = false;
-                        }
-
-                    } catch (Throwable e) {
-                        if (!scheduleThreadToStop) {
-                            logger.error(">>>>>>>>>>> xxl-job, JobScheduleHelper#scheduleThread error:{}", e.getMessage(), e);
-                        }
-                    } finally {
-                        // transaction commit
-                        try {
-                            if (transactionStatus != null) {
-                                XxlJobAdminBootstrap.getInstance().getTransactionManager().commit(transactionStatus);   // avlid schedule repeat
-                            }
-                        } catch (Throwable e) {
-                            logger.error(">>>>>>>>>>> xxl-job, JobScheduleHelper#scheduleThread transaction commit error:{}", e.getMessage(), e);
-                        }
+                        preReadSuc = scheduleOnce(transaction, preReadCount);
+                    } catch (TransactionException e) {
+                        logger.error(">>>>>>>>>>> xxl-job, schedule transaction failed; verify commit outcome before replay", e);
+                    } catch (RuntimeException e) {
+                        logger.error(">>>>>>>>>>> xxl-job, JobScheduleHelper#scheduleThread failed: {}", e.getMessage(), e);
                     }
-                    // transaction end
                     long cost = System.currentTimeMillis()-start;
 
 
@@ -257,6 +166,69 @@ public class JobScheduleHelper {
     }
 
     /**
+     * One lock acquisition, scan and all batches share the default database isolation level.
+     * Trigger requests and in-memory ring entries cannot be rolled back with the database.
+     */
+    private boolean scheduleOnce(TransactionTemplate transaction, int preReadCount) {
+        XxlJobAdminBootstrap admin = XxlJobAdminBootstrap.getInstance();
+        return transaction.execute(status -> {
+            String lock;
+            try {
+                lock = admin.getXxlJobLockMapper().scheduleLock();
+            } catch (RuntimeException e) {
+                throw new IllegalStateException("Failed to acquire xxl_job_lock.schedule_lock", e);
+            }
+            if (!"schedule_lock".equals(lock)) {
+                throw new IllegalStateException("Missing xxl_job_lock.schedule_lock; skipping schedule round");
+            }
+
+            long nowTime = System.currentTimeMillis();
+            List<XxlJobInfo> jobs = admin.getXxlJobInfoMapper().scheduleJobQuery(nowTime + PRE_READ_MS, preReadCount);
+            if (CollectionTool.isEmpty(jobs)) {
+                return false;
+            }
+
+            for (XxlJobInfo job : jobs) {
+                scheduleJob(job, nowTime);
+            }
+            int batch = 0;
+            for (List<XxlJobInfo> items : CollectionTool.split(jobs, admin.getScheduleBatchSize())) {
+                batch++;
+                try {
+                    int affected = admin.getXxlJobInfoMapper().scheduleBatchUpdate(items);
+                    logger.debug(">>>>>>>>>>> xxl-job, scheduleBatchUpdate records: {}", affected);
+                } catch (RuntimeException e) {
+                    throw new IllegalStateException("scheduleBatchUpdate failed, batch=" + batch
+                            + ", jobIds=" + items.stream().map(XxlJobInfo::getId).toList(), e);
+                }
+            }
+            return true;
+        });
+    }
+
+    private void scheduleJob(XxlJobInfo job, long nowTime) {
+        if (nowTime > job.getTriggerNextTime() + PRE_READ_MS) {
+            MisfireStrategyEnum strategy = MisfireStrategyEnum.match(job.getMisfireStrategy(), MisfireStrategyEnum.DO_NOTHING);
+            strategy.getMisfireHandler().handle(job.getId());
+            refreshNextTriggerTime(job, new Date());
+            return;
+        }
+
+        if (nowTime >= job.getTriggerNextTime()) {
+            XxlJobAdminBootstrap.getInstance().getJobTriggerPoolHelper().trigger(job.getId(), TriggerTypeEnum.CRON, -1, null, null, null);
+            logger.debug(">>>>>>>>>>> xxl-job, schedule expire, direct trigger : jobId = {}", job.getId());
+            refreshNextTriggerTime(job, new Date());
+            if (job.getTriggerStatus() != TriggerStatus.RUNNING.getValue() || nowTime + PRE_READ_MS <= job.getTriggerNextTime()) {
+                return;
+            }
+        }
+
+        int ringSecond = (int) ((job.getTriggerNextTime() / 1000) % 60);
+        pushTimeRing(ringSecond, job.getId());
+        refreshNextTriggerTime(job, new Date(job.getTriggerNextTime()));
+    }
+
+    /**
      * refresh next trigger time of job
      *
      * @param jobInfo   job info
@@ -282,14 +254,8 @@ public class JobScheduleHelper {
                 logger.error(">>>>>>>>>>> xxl-job, refreshNextValidTime fail for job: jobId={}, scheduleType={}, scheduleConf={}",
                         jobInfo.getId(), jobInfo.getScheduleType(), jobInfo.getScheduleConf());
             }
-        } catch (Throwable e) {
-            // generate error, stop job
-            jobInfo.setTriggerStatus(TriggerStatus.STOPPED.getValue());
-            jobInfo.setTriggerLastTime(0);
-            jobInfo.setTriggerNextTime(0);
-
-            logger.error(">>>>>>>>>>> xxl-job, refreshNextValidTime error for job: jobId={}, scheduleType={}, scheduleConf={}",
-                    jobInfo.getId(), jobInfo.getScheduleType(), jobInfo.getScheduleConf(), e);
+        } catch (Exception e) {
+            throw new IllegalStateException("Failed to calculate next trigger time, jobId=" + jobInfo.getId(), e);
         }
     }
 

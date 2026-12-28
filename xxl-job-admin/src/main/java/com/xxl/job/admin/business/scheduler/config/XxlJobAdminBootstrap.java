@@ -20,6 +20,7 @@ import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 
+import javax.sql.DataSource;
 import java.util.Arrays;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
@@ -46,10 +47,6 @@ public class XxlJobAdminBootstrap implements InitializingBean, DisposableBean {
 
     @Override
     public void afterPropertiesSet() throws Exception {
-        // init instance
-        adminConfig = this;
-
-        // start
         doStart();
     }
 
@@ -81,6 +78,9 @@ public class XxlJobAdminBootstrap implements InitializingBean, DisposableBean {
      * do start
      */
     private void doStart() throws Exception {
+        JobDatabaseChecker.check(dataSource);
+        adminConfig = this;
+
         // trigger-pool start
         jobTriggerPoolHelper = new JobTriggerPoolHelper();
         jobTriggerPoolHelper.start();
@@ -215,8 +215,8 @@ public class XxlJobAdminBootstrap implements InitializingBean, DisposableBean {
     private XxlJobLockMapper xxlJobLockMapper;
     @Resource
     private JavaMailSender mailSender;
-    /*@Resource
-    private DataSource dataSource;*/
+    @Resource
+    private DataSource dataSource;
     @Resource
     private PlatformTransactionManager transactionManager;
     @Resource
@@ -297,10 +297,6 @@ public class XxlJobAdminBootstrap implements InitializingBean, DisposableBean {
     public JavaMailSender getMailSender() {
         return mailSender;
     }
-
-    /*public DataSource getDataSource() {
-        return dataSource;
-    }*/
 
     public PlatformTransactionManager getTransactionManager() {
         return transactionManager;

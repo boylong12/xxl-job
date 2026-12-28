@@ -1,0 +1,6 @@
+*
+!target/
+target/*
+!target/xxl-job-executor-sample-springboot-*.jar
+target/*-sources.jar
+target/*-javadoc.jar

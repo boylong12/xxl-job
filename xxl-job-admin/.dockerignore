@@ -1,0 +1,6 @@
+*
+!target/
+target/*
+!target/xxl-job-admin-*.jar
+target/*-sources.jar
+target/*-javadoc.jar

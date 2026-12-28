@@ -6,7 +6,6 @@ import jakarta.annotation.Resource;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
-import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -25,9 +24,10 @@ public class XxlJobRegistryMapperTest {
             ret = xxlJobRegistryDao.registrySave("g1", "k1", "v1", new Date());
         }*/
 
-        List<XxlJobRegistry> list = xxlJobRegistryMapper.findAll(1, new Date());
-
-        int ret2 = xxlJobRegistryMapper.removeDead(Arrays.asList(1));
+        Date cutoff = new Date(System.currentTimeMillis() - 1000);
+        List<XxlJobRegistry> list = xxlJobRegistryMapper.findAll(cutoff);
+        org.junit.jupiter.api.Assertions.assertTrue(list.stream()
+                .anyMatch(item -> "xxl-job-executor-z1".equals(item.getRegistryKey())));
     }
 
     @Test

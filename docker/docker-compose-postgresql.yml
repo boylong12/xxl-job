@@ -1,0 +1,57 @@
+name: xxl-job-postgresql
+
+services:
+  postgresql:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_DB: xxl_job
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set the PostgreSQL bootstrap password}
+      XXL_JOB_DB_PASSWORD: ${XXL_JOB_DB_PASSWORD:?Set the Admin database password}
+      TZ: Asia/Shanghai
+    command: ["postgres", "-c", "timezone=Asia/Shanghai"]
+    volumes:
+      - postgresql-data:/var/lib/postgresql
+      - ../doc/db/tables_xxl_job_postgresql.sql:/docker-entrypoint-initdb.d/01-tables.sql:ro
+      - ./postgresql-grants.sql:/docker-entrypoint-initdb.d/02-grants.sql:ro
+    healthcheck:
+      # The temporary server used for initialization only listens on a Unix socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "xxl_job"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+  xxl-job-admin:
+    image: xuxueli/xxl-job-admin:local
+    build:
+      context: ../xxl-job-admin
+      dockerfile: Dockerfile
+    environment:
+      JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Shanghai
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgresql:5432/xxl_job?currentSchema=public
+      SPRING_DATASOURCE_USERNAME: xxl_job_app
+      SPRING_DATASOURCE_PASSWORD: ${XXL_JOB_DB_PASSWORD:?Set the Admin database password}
+      SERVER_PORT: ${XXL_JOB_ADMIN_PORT:-8080}
+      SERVER_SERVLET_CONTEXT_PATH: ${XXL_JOB_ADMIN_CONTEXT_PATH:-/}
+    ports:
+      - "${XXL_JOB_ADMIN_PORT:-8080}:${XXL_JOB_ADMIN_PORT:-8080}"
+    depends_on:
+      postgresql:
+        condition: service_healthy
+
+  xxl-job-executor-sample-springboot:
+    image: xuxueli/xxl-job-executor-sample-springboot:local
+    build:
+      context: ../xxl-job-executor-samples/xxl-job-executor-sample-springboot
+      dockerfile: Dockerfile
+    environment:
+      JAVA_TOOL_OPTIONS: -Duser.timezone=Asia/Shanghai
+      PARAMS: --xxl.job.admin.addresses=http://xxl-job-admin:${XXL_JOB_ADMIN_PORT:-8080}${XXL_JOB_ADMIN_CONTEXT_PATH:-/}
+    ports:
+      - "9999:9999"
+    depends_on:
+      xxl-job-admin:
+        condition: service_started
+
+volumes:
+  postgresql-data:

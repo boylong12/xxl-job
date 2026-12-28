@@ -43,7 +43,7 @@ XXL-JOB是一个分布式任务调度平台，其核心设计目标是开发迅�
 - 20、脚本任务：支持以GLUE模式开发和运行脚本任务，包括Shell、Python、NodeJS、PHP、PowerShell等类型脚本;
 - 21、命令行任务：原生提供通用命令行任务Handler（Bean任务，"CommandJobHandler"）；业务方只需要提供命令行即可；
 - 22、任务依赖：支持配置子任务依赖，当父任务执行结束且执行成功后将会主动触发一次子任务的执行, 多个子任务用逗号分隔；
-- 23、一致性：“调度中心”通过DB锁保证集群分布式调度的一致性, 一次任务调度只会触发一次执行；
+- 23、一致性：调度中心通过数据库行锁协调集群调度；事务回滚不能撤回已发出的请求，任务应支持幂等执行；
 - 24、自定义任务参数：支持在线配置调度任务入参，即时生效；
 - 25、调度线程池：调度系统多线程触发调度运行，确保调度精确执行，不被堵塞；
 - 26、数据加密：调度中心和执行器之间的通讯进行数据加密，提升调度信息安全性；
@@ -860,23 +860,22 @@ XXL-JOB是一个分布式任务调度平台，其核心设计目标是开发迅�
 ### 1.6 环境
 - Maven：3+
 - Jdk：17+ (说明：版本3.x及以上要求Jdk17+；版本2.x及以下支持Jdk1.8)
-- Mysql：8.0+
+- MySQL 8.0+（默认）或 PostgreSQL 18+；持续集成矩阵为 MySQL 8.0、8.4 和 PostgreSQL 18。
 
 
 ## 二、快速入门
 
 ### 2.1 初始化“调度数据库”
-请下载项目源码并解压，获取 "调度数据库初始化SQL脚本" 并执行即可。
+同一份 Admin JAR 和镜像包含两种驱动。每个集群的所有节点必须连接同一可写主库、同一数据库及 Schema，不使用只读副本，不混用两种数据库。切换连接不会迁移数据。
 
-"调度数据库初始化SQL脚本" 位置为:
+新部署时由 DBA 在空目标中执行一次对应的全量脚本，创建八张表、索引、示例数据和 `schedule_lock`。执行前确认目标，执行后核对种子数据。脚本不是升级或修复工具。
 
-```
-/xxl-job/doc/db/tables_xxl_job.sql
-```
+- MySQL：执行 [tables_xxl_job.sql](db/tables_xxl_job.sql)，目标为 `xxl_job`。运行账号只需连接及相应表的增删改查权限。
+- PostgreSQL：先创建 `xxl_job` 数据库，连接后确认 `SELECT current_database(), current_schema();`。使用有效默认 Schema（通常为 `public`），或预建 `scheduler` 并在同一初始化会话执行 `SET search_path TO scheduler;`。确认目标后用 `psql` 的 `\i doc/db/tables_xxl_job_postgresql.sql` 从仓库根目录执行[脚本](db/tables_xxl_job_postgresql.sql)。无需扩展。运行账号需要数据库 `CONNECT`、目标 Schema `USAGE`、表 `SELECT/INSERT/UPDATE/DELETE` 和序列 `USAGE`，无需 DDL 权限。详见[初始化与授权](db/README.md)。
 
-调度中心支持集群部署，集群情况下各节点务必连接同一个mysql实例;
+**已有 3.5.0 MySQL 原地升级**：先备份数据库和配置，验证可恢复，保留旧发布物。维护窗口停止旧 Admin，沿用原库、连接配置及执行器名称，仅替换 Admin，不执行 DDL、不重跑全量脚本。核对启动诊断、历史任务与日志、注册、触发及回调。回退时停止新版并恢复原应用和配置，无需逆向 DDL。
 
-如果mysql做主从,调度中心集群节点务必强制走主库;
+**PostgreSQL 部署失败**：停止新节点并保留数据卷，由 DBA 修复或从已验证备份恢复。旧版 MySQL 专用应用不能直接连接 PostgreSQL。
 
 ### 2.2 编译源码
 解压源码,按照maven格式将源码导入IDE, 使用maven进行编译即可，源码结构如下：
@@ -903,15 +902,23 @@ xxl-job-executor-samples：执行器Sample示例（选择合适的版本执行�
 /xxl-job/xxl-job-admin/src/main/resources/application.properties
 ```
 
-调度中心配置内容说明：
+按 2.1 选择一个 JDBC URL，替换主机和账号，通过环境变量注入口令。默认按 URL 推断驱动，连接后按实际厂商识别方言。原 MySQL 配置可保留 `spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver`；改用 PostgreSQL 时删除该项或改为 `org.postgresql.Driver`，同时检查外部配置覆盖。
 
-```
-### 调度中心JDBC链接：链接地址请保持和 2.1章节 所创建的调度数据库的地址一致
+```properties
+# MySQL（默认）
 spring.datasource.url=jdbc:mysql://127.0.0.1:3306/xxl_job?useUnicode=true&characterEncoding=UTF-8&autoReconnect=true&serverTimezone=Asia/Shanghai
-spring.datasource.username=root
-spring.datasource.password=root_pwd
-spring.datasource.driver-class-name=com.mysql.cj.jdbc.Driver
+# PostgreSQL：替换上面的 URL。自定义 Schema 只指定一个已初始化的目标。
+# spring.datasource.url=jdbc:postgresql://127.0.0.1:5432/xxl_job
+# spring.datasource.url=jdbc:postgresql://127.0.0.1:5432/xxl_job?currentSchema=scheduler
+spring.datasource.username=xxl_job_app
+spring.datasource.password=${XXL_JOB_DB_PASSWORD}
+```
 
+所有节点的 JVM（如 `-Duser.timezone=Asia/Shanghai`）、JDBC 映射和数据库会话须统一使用业务时区。MySQL 用 `SELECT @@session.time_zone, @@system_time_zone;`，PostgreSQL 用 `SHOW TimeZone;` 核对。日报从当地零点统计至次日零点（不含）；心跳早于截止时间才过期。
+
+启动时检查日志中的厂商、实际版本、数据库或 Schema、JVM 与数据库会话时区，不应出现完整 JDBC URL 或口令。低于支持下限会告警并继续检查；更高版本不因版本单独拒绝，也不代表已通过验证。连接失败、未知厂商、显式 Schema 不可用或必要表列、约束及锁记录缺失时，后台线程不会启动。先核对驱动、网络、凭据、目标与权限；空库按 2.1 初始化，已有库由 DBA 按缺失项修复，Admin 不自动改库或回退到其他库。
+
+```properties
 ### 报警邮箱
 spring.mail.host=smtp.qq.com
 spring.mail.port=25
@@ -976,17 +983,12 @@ xxl.job.logretentiondays=30
 docker pull xuxueli/xxl-job-admin:{指定版本}
 ```
 
-- 创建容器并运行
+- 创建容器并运行。先按上例设置环境变量 `SPRING_DATASOURCE_URL`、`SPRING_DATASOURCE_USERNAME` 和 `SPRING_DATASOURCE_PASSWORD`，使用容器可达的数据库地址（容器内 `127.0.0.1` 指向容器本身）。
 
-```
-/**
-* 如需自定义 “项目配置文件” 中配置项，比如 mysql 配置，可通过 "-e PARAMS" 指定，参数格式: -e PARAMS="--key=value --key2=value2"；
-* （配置项参考文件：/xxl-job/xxl-job-admin/src/main/resources/application.properties）
-* 如需自定义 “JVM内存参数”，可通过 "-e JAVA_OPTS" 指定，参数格式: -e JAVA_OPTS="-Xmx512m"
-* 如需自定义 “日志文件目录”，可通过 "-e LOG_HOME" 指定，参数格式: -e LOG_HOME=/data/applogs
-*/
+```sh
 docker run -d \
--e PARAMS="--spring.datasource.url=jdbc:mysql://127.0.0.1:3306/xxl_job?useUnicode=true&characterEncoding=UTF-8&autoReconnect=true&serverTimezone=Asia/Shanghai" \
+-e SPRING_DATASOURCE_URL -e SPRING_DATASOURCE_USERNAME -e SPRING_DATASOURCE_PASSWORD \
+-e JAVA_TOOL_OPTIONS=-Duser.timezone=Asia/Shanghai \
 -p 8080:8080 \
 -v /tmp:/data/applogs \
 --name xxl-job-admin \
@@ -1580,7 +1582,7 @@ XXL-JOB最终选择自研调度组件（早期调度组件基于Quartz）；一�
 XXL-JOB中“调度模块”和“任务模块”完全解耦，调度模块进行任务调度时，将会解析不同的任务参数发起远程调用，调用各自的远程执行器服务。这种调用模型类似RPC调用，调度中心提供调用代理的功能，而执行器提供远程服务的功能。
 
 #### 5.4.3 调度中心HA（集群）
-基于数据库的集群方案，数据库选用Mysql；集群分布式并发环境中进行定时任务调度时，会在各个节点上报任务，存到数据库中，执行时会从数据库中取出触发器来执行，如果触发器的名称和执行时间相同，则只有一个节点去执行此任务。
+所有节点共享同一个 MySQL 或 PostgreSQL 可写主库。调度中心在事务中取得 `xxl_job_lock` 的 `schedule_lock` 行锁后才扫描和推进任务，未取得锁时跳过本轮。回滚不能撤销已派发的请求或已进入内存时间轮的任务，业务处理应保持幂等。参见[集群运维](db/cluster.md)。
 
 #### 5.4.4 调度线程池
 调度采用线程池方式实现，避免单线程因阻塞而引起任务调度延迟。
@@ -1822,31 +1824,11 @@ XXL-JOB是一个跨语言的任务调度平台，主要体现在如下几个方�
 默认提供邮件失败告警，可扩展短信、钉钉等方式。如果需要新增一种告警方式，只需要新增一个实现 "com.xxl.job.admin.core.alarm.JobAlarm" 接口的告警实现即可。可以参考默认提供邮箱告警实现 "EmailJobAlarm"。
 
 ### 5.17 调度中心Docker镜像构建
-可以通过以下命令快速构建调度中心，并启动运行；
+从仓库根目录构建同一镜像；启动时按 2.3 注入所选数据库的连接配置。
 
-```
-/**
-* build package
-*/ 
+```sh
 mvn clean package
-
-/**
-* build docker image
-*/ 
-docker build -t xuxueli/xxl-job-admin:{指定版本} ./xxl-job-admin
-
-/**
-* 如需自定义 “项目配置文件” 中配置项，比如 mysql 配置，可通过 "-e PARAMS" 指定，参数格式: -e PARAMS="--key=value --key2=value2"；
-* （配置项参考文件：/xxl-job/xxl-job-admin/src/main/resources/application.properties）
-* 如需自定义 “JVM内存参数”，可通过 "-e JAVA_OPTS" 指定，参数格式: -e JAVA_OPTS="-Xmx512m"
-* 如需自定义 “日志文件目录”，可通过 "-e LOG_HOME" 指定，参数格式: -e LOG_HOME=/data/applogs
-*/
-docker run -d \
--e PARAMS="--spring.datasource.url=jdbc:mysql://127.0.0.1:3306/xxl_job?useUnicode=true&characterEncoding=UTF-8&autoReconnect=true&serverTimezone=Asia/Shanghai" \
--p 8080:8080 \
--v /tmp:/data/applogs \
---name xxl-job-admin \
-xuxueli/xxl-job-admin:{指定版本}
+docker build -t xuxueli/xxl-job-admin:local ./xxl-job-admin
 ```
 
 ### 5.20 避免任务重复执行
@@ -1867,38 +1849,14 @@ XXL-JOB日志主要包含如下两部分，均支持日志自动清理，说明�
 
 针对该问题，调度中心提供内置组件进行处理，逻辑为：调度记录停留在 "运行中" 状态超过10min，且对应执行器心跳注册失败不在线，则将本地调度主动标记失败；
 
-### 5.24 Docker Compose 快速部署    
-支持通过 Docker Compose 方式部署并启动 XXL-JOB，包括：数据库、调度中心、示例执行器。
+### 5.24 Docker Compose 快速部署
+在仓库根目录执行 `mvn clean package`，进入 `docker/`，按 [Docker 指南](../docker/README.md) 配置口令和存储后任选一套。两者使用同一 Admin 镜像和示例执行器，仅空数据目录首次初始化；保留原数据卷重启不会重复执行脚本。
 
-- 第一步：克隆 XXL-JOB    
-
-```
-git clone --branch "$(curl -s https://api.github.com/repos/xuxueli/xxl-job/releases/latest | jq -r .tag_name)" https://github.com/xuxueli/xxl-job.git
-```
-
-- 第二步：构建 XXL-JOB    
-
-```
-// 注意：如下命令需要在项目仓库根目录执行
-mvn clean package -Dmaven.test.skip=true
-```
-
-- 第三步：配置 XXL-JOB    
-
-```
-// 注意：前往docker目录，自定义 .env 配置；如修改 MYSQL_PATH 配置设置Mysql数据持久化目录；
-cd ./docker
-cat .env
-```
-
-- 第四步：启动 XXL-JOB    
-
-```
-// 启动 
-docker compose up -d
-
-// 停止
-docker compose down
+```sh
+# MySQL 8.4（默认，沿用原 .env）
+docker compose up -d --build
+# 或 PostgreSQL 18（先将 .env.postgresql.example 复制到仓库外并设置两份口令）
+docker compose --env-file "$HOME/xxl-job-pg.env" -f docker-compose-postgresql.yml up -d --build
 ```
 
 ### 5.25 优雅停机   
@@ -3180,7 +3138,7 @@ LIMIT 10000;
     - 普通任务：只记录一条主任务；
     - 广播任务：记录一条主任务，每个分片任务记录一条次任务，关联在主任务上；
     - 重试任务：失败时，新增主任务。所有调度记录，包括入口调度和重试调度，均挂载主任务上。
-- 4、多数据库支持：支持 PG、H2 等多数据支持；
+- 4、多数据库支持：评估 H2 等其他数据库；
 - 5、执行器端口：
   - 执行器端口复用，复用容器端口提供通讯服务；
   - 内嵌server切换tomcat，精简依赖；

@@ -14,6 +14,7 @@ import com.xxl.tool.response.Response;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -42,6 +43,9 @@ public class JobRegistryHelper {
 	private volatile Map<String, XxlJobGroup> appname2GroupCache = new ConcurrentHashMap<>();
 	private volatile Map<Integer, XxlJobGroup> id2GroupCache = new ConcurrentHashMap<>();
 
+	public static Date registryCutoff() {
+		return Date.from(Instant.now().minusSeconds(Const.DEAD_TIMEOUT));
+	}
 	/**
 	 * start
 	 */
@@ -77,14 +81,15 @@ public class JobRegistryHelper {
 				if (groupList!=null && !groupList.isEmpty()) {
 
 					// a、remove dead address (admin/executor)
-					List<Integer> ids = XxlJobAdminBootstrap.getInstance().getXxlJobRegistryMapper().findDead(Const.DEAD_TIMEOUT, new Date());
+					Date cutoff = registryCutoff();
+					List<Long> ids = XxlJobAdminBootstrap.getInstance().getXxlJobRegistryMapper().findDead(cutoff);
 					if (ids!=null && !ids.isEmpty()) {
-						XxlJobAdminBootstrap.getInstance().getXxlJobRegistryMapper().removeDead(ids);
+						XxlJobAdminBootstrap.getInstance().getXxlJobRegistryMapper().removeDead(ids, cutoff);
 					}
 
 					// b、fresh online address (appname ： List<address>)
 					HashMap<String, List<String>> appnameAddressMap = new HashMap<>();
-					List<XxlJobRegistry> list = XxlJobAdminBootstrap.getInstance().getXxlJobRegistryMapper().findAll(Const.DEAD_TIMEOUT, new Date());
+					List<XxlJobRegistry> list = XxlJobAdminBootstrap.getInstance().getXxlJobRegistryMapper().findAll(cutoff);
 					if (list != null) {
 						for (XxlJobRegistry item: list) {
 							if (RegistTypeEnum.EXECUTOR.name().equals(item.getRegistryGroup())) {
@@ -171,24 +176,9 @@ public class JobRegistryHelper {
 		}
 
 		// async execute
-		registryOrRemoveThreadPool.execute(new Runnable() {
-			@Override
-			public void run() {
-				// 0-fail; 1-save suc; 2-update suc;
-				int ret = XxlJobAdminBootstrap.getInstance().getXxlJobRegistryMapper().registrySaveOrUpdate(registryParam.getRegistryGroup(), registryParam.getRegistryKey(), registryParam.getRegistryValue(), new Date());
-				if (ret == 1) {
-					// fresh (add)
-					freshGroupRegistryInfo(registryParam);
-				}
-				/*int ret = XxlJobAdminConfig.getAdminConfig().getXxlJobRegistryDao().registryUpdate(registryParam.getRegistryGroup(), registryParam.getRegistryKey(), registryParam.getRegistryValue(), new Date());
-				if (ret < 1) {
-					XxlJobAdminConfig.getAdminConfig().getXxlJobRegistryDao().registrySave(registryParam.getRegistryGroup(), registryParam.getRegistryKey(), registryParam.getRegistryValue(), new Date());
-
-					// fresh
-					freshGroupRegistryInfo(registryParam);
-				}*/
-			}
-		});
+		registryOrRemoveThreadPool.execute(() -> XxlJobAdminBootstrap.getInstance().getXxlJobRegistryMapper()
+				.registrySaveOrUpdate(registryParam.getRegistryGroup(), registryParam.getRegistryKey(),
+						registryParam.getRegistryValue(), new Date()));
 
 		return Response.ofSuccess();
 	}
@@ -206,22 +196,10 @@ public class JobRegistryHelper {
 		}
 
 		// async execute
-		registryOrRemoveThreadPool.execute(new Runnable() {
-			@Override
-			public void run() {
-				int ret = XxlJobAdminBootstrap.getInstance().getXxlJobRegistryMapper().registryDelete(registryParam.getRegistryGroup(), registryParam.getRegistryKey(), registryParam.getRegistryValue());
-				if (ret > 0) {
-					// fresh (delete)
-					freshGroupRegistryInfo(registryParam);
-				}
-			}
-		});
+		registryOrRemoveThreadPool.execute(() -> XxlJobAdminBootstrap.getInstance().getXxlJobRegistryMapper()
+				.registryDelete(registryParam.getRegistryGroup(), registryParam.getRegistryKey(), registryParam.getRegistryValue()));
 
 		return Response.ofSuccess();
-	}
-
-	private void freshGroupRegistryInfo(RegistryRequest registryParam){
-		// Under consideration, prevent affecting core tables
 	}
 
 	// ---------------------- cache ----------------------

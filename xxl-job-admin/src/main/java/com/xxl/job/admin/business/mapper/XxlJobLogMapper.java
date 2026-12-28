@@ -1,12 +1,12 @@
 package com.xxl.job.admin.business.mapper;
 
 import com.xxl.job.admin.business.model.XxlJobLog;
+import com.xxl.job.admin.business.model.dto.LogReportCounts;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 
 import java.util.Date;
 import java.util.List;
-import java.util.Map;
 
 /**
  * job log
@@ -41,8 +41,7 @@ public interface XxlJobLogMapper {
 	
 	public int delete(@Param("jobId") int jobId);
 
-	public Map<String, Object> findLogReport(@Param("from") Date from,
-											 @Param("to") Date to);
+	LogReportCounts findLogReport(@Param("from") Date from, @Param("to") Date toExclusive);
 
 	public List<Long> findClearLogIds(@Param("jobGroup") int jobGroup,
 									  @Param("jobId") int jobId,

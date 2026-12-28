@@ -2,13 +2,97 @@ name: Java CI
 
 on:
   push:
-    branches: [ "master" ]
+    branches: [ "master", "3.5.0-pg", "release/**" ]
+    tags: [ "**" ]
   pull_request:
-    branches: [ "master" ]
+  merge_group:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
 
 jobs:
-  build:
+  database:
+    name: Integration (${{ matrix.db }} ${{ matrix.version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { db: mysql, version: '8.0' }
+          - { db: mysql, version: '8.4' }
+          - { db: postgresql, version: '18' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: maven
+      - name: Run database integration tests
+        run: >-
+          mvn -B -ntp clean verify -Pdb-integration-test
+          -Ddb=${{ matrix.db }} -Ddb.version=${{ matrix.version }}
+      - name: Upload Failsafe reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-${{ matrix.db }}-${{ matrix.version }}
+          path: xxl-job-admin/target/failsafe-reports/TEST-*.xml
+          if-no-files-found: error
+          overwrite: true
 
+  database-gate:
+    name: Database integration gate
+    needs: database
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: db-*
+          path: reports
+      - name: Require three complete, passing test runs
+        env:
+          MATRIX_RESULT: ${{ needs.database.result }}
+        shell: python
+        run: |
+          import os
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          errors = []
+          if os.environ["MATRIX_RESULT"] != "success":
+              errors.append("Matrix result: " + os.environ["MATRIX_RESULT"])
+
+          # Keep the required set independent of the matrix so dropping a job fails closed.
+          for target in ("mysql-8.0", "mysql-8.4", "postgresql-18"):
+              total = 0
+              product, version = target.split("-")
+              marker = f"database verification: {product} {version}."
+              required = {"CrudIT", "RegistryReportIT", "ScheduleIT", "SchemaIT", "StartupIT"}
+              for report in (Path("reports") / f"db-{target}").glob("TEST-*.xml"):
+                  suite = ET.parse(report).getroot()
+                  cases = suite.findall("testcase")
+                  if (suite.tag != "testsuite" or not cases or int(suite.attrib["tests"]) != len(cases)
+                          or any(int(suite.attrib[k]) for k in ("errors", "failures", "skipped"))
+                          or any(suite.findall(f"testcase/{k}") for k in ("error", "failure", "skipped"))):
+                      errors.append(f"{report}: empty, incomplete, failed or skipped tests")
+                  # A JVM-only test passing is not evidence that a database was exercised.
+                  if any(marker in (out.text or "").lower() for out in suite.iter("system-out")):
+                      required.discard(suite.attrib["name"].split(".")[-1])
+                  total += len(cases)
+              print(f"{target}: {total} tests")
+              if required:
+                  errors.append(f"{target}: missing verified suites: {sorted(required)}")
+
+          if errors:
+              raise SystemExit("\n".join(errors))
+
+  build:
+    needs: database-gate
     runs-on: ubuntu-latest
 
     steps:

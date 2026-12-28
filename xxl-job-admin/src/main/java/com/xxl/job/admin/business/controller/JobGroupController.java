@@ -8,7 +8,7 @@ import com.xxl.job.admin.business.mapper.XxlJobGroupMapper;
 import com.xxl.job.admin.business.mapper.XxlJobInfoMapper;
 import com.xxl.job.admin.business.mapper.XxlJobRegistryMapper;
 import com.xxl.job.admin.framework.util.XssUtil;
-import com.xxl.job.core.constant.Const;
+import com.xxl.job.admin.business.scheduler.thread.JobRegistryHelper;
 import com.xxl.job.core.constant.RegistTypeEnum;
 import com.xxl.sso.core.annotation.XxlSso;
 import com.xxl.tool.core.CollectionTool;
@@ -17,6 +17,7 @@ import com.xxl.tool.http.HttpTool;
 import com.xxl.tool.response.PageModel;
 import com.xxl.tool.response.Response;
 import jakarta.annotation.Resource;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -79,8 +80,8 @@ public class JobGroupController {
 		if (xxlJobGroup.getAppname().length()<4 || xxlJobGroup.getAppname().length()>64) {
 			return Response.ofFail( "AppName " + I18nUtil.getString("system_length_limit") + "4~64");
 		}
-		if (XssUtil.hasXss(xxlJobGroup.getAppname())) {
-			return Response.ofFail( "AppName"+I18nUtil.getString("system_invalid") );
+		if (!xxlJobGroup.getAppname().matches("[a-z][a-z0-9-]*")) {
+			return Response.ofFail(I18nUtil.getString("jobgroup_field_appname_limit"));
 		}
 
 		// valid title
@@ -119,8 +120,12 @@ public class JobGroupController {
 		// process
 		xxlJobGroup.setUpdateTime(new Date());
 
-		int ret = xxlJobGroupMapper.save(xxlJobGroup);
-		return (ret>0)?Response.ofSuccess():Response.ofFail();
+		try {
+			int ret = xxlJobGroupMapper.save(xxlJobGroup);
+			return (ret>0)?Response.ofSuccess():Response.ofFail();
+		} catch (DuplicateKeyException e) {
+			return Response.ofFail("AppName "+I18nUtil.getString("system_repeat"));
+		}
 	}
 
 	@RequestMapping("/update")
@@ -144,7 +149,7 @@ public class JobGroupController {
 
 		if (xxlJobGroup.getAddressType() == 0) {
 			// 0=自动注册
-			List<String> registryList = findRegistryByAppName(xxlJobGroup.getAppname());
+			List<String> registryList = findRegistryByAppName(exists.getAppname());
 			String addressListStr = null;
 			if (CollectionTool.isNotEmpty(registryList)) {
 				Collections.sort(registryList);
@@ -182,7 +187,7 @@ public class JobGroupController {
 
 	private List<String> findRegistryByAppName(String appnameParam){
 		HashMap<String, List<String>> appAddressMap = new HashMap<>();
-		List<XxlJobRegistry> list = xxlJobRegistryMapper.findAll(Const.DEAD_TIMEOUT, new Date());
+		List<XxlJobRegistry> list = xxlJobRegistryMapper.findAll(JobRegistryHelper.registryCutoff());
 		if (CollectionTool.isNotEmpty(list)) {
 			for (XxlJobRegistry item: list) {
 				if (!RegistTypeEnum.EXECUTOR.name().equals(item.getRegistryGroup())) {

@@ -16,6 +16,7 @@ import com.xxl.tool.response.PageModel;
 import com.xxl.tool.response.Response;
 import jakarta.annotation.Resource;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Controller;
 import org.springframework.ui.Model;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
 
 import java.util.List;
+import java.util.Locale;
 
 /**
  * job user controller
@@ -85,7 +87,7 @@ public class JobUserController {
         if (StringTool.isBlank(xxlJobUser.getUsername())) {
             return Response.ofFail(I18nUtil.getString("system_please_input")+I18nUtil.getString("user_username") );
         }
-        xxlJobUser.setUsername(xxlJobUser.getUsername().trim());
+        xxlJobUser.setUsername(xxlJobUser.getUsername().trim().toLowerCase(Locale.ROOT));
         if (!(xxlJobUser.getUsername().length()>=4 && xxlJobUser.getUsername().length()<=20)) {
             return Response.ofFail(I18nUtil.getString("system_length_limit")+"[4-20]" );
         }
@@ -108,7 +110,11 @@ public class JobUserController {
         }
 
         // write
-        xxlJobUserMapper.save(xxlJobUser);
+        try {
+            xxlJobUserMapper.save(xxlJobUser);
+        } catch (DuplicateKeyException e) {
+            return Response.ofFail(I18nUtil.getString("user_username_repeat"));
+        }
         return Response.ofSuccess();
     }
 

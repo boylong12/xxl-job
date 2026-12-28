@@ -21,38 +21,35 @@
 		t.permission
 	</sql>
 
-	<select id="pageList" parameterType="java.util.HashMap" resultMap="XxlJobUser">
-		SELECT <include refid="Base_Column_List" />
-		FROM xxl_job_user AS t
-		<trim prefix="WHERE" prefixOverrides="AND | OR" >
+	<sql id="Page_Filter">
+		<where>
 			<if test="username != null and username != ''">
-				AND t.username like CONCAT(CONCAT('%', #{username}), '%')
+				AND LOWER(t.username) LIKE CONCAT('%', LOWER(#{username}), '%')
 			</if>
 			<if test="role gt -1">
 				AND t.role = #{role}
 			</if>
-		</trim>
-		ORDER BY username ASC
-		LIMIT #{offset}, #{pagesize}
+		</where>
+	</sql>
+
+	<select id="pageList" parameterType="java.util.HashMap" resultMap="XxlJobUser">
+		SELECT <include refid="Base_Column_List" />
+		FROM xxl_job_user AS t
+		<include refid="Page_Filter" />
+		ORDER BY LOWER(t.username), t.id ASC
+		LIMIT #{pagesize} OFFSET #{offset}
 	</select>
 
 	<select id="pageListCount" parameterType="java.util.HashMap" resultType="int">
 		SELECT count(1)
 		FROM xxl_job_user AS t
-		<trim prefix="WHERE" prefixOverrides="AND | OR" >
-			<if test="username != null and username != ''">
-				AND t.username like CONCAT(CONCAT('%', #{username}), '%')
-			</if>
-			<if test="role gt -1">
-				AND t.role = #{role}
-			</if>
-		</trim>
+		<include refid="Page_Filter" />
 	</select>
 
 	<select id="loadByUserName" parameterType="java.util.HashMap" resultMap="XxlJobUser">
 		SELECT <include refid="Base_Column_List" />
 		FROM xxl_job_user AS t
-		WHERE t.username = #{username}
+		WHERE LOWER(t.username) = LOWER(#{username})
 	</select>
 
 	<select id="loadById" parameterType="java.util.HashMap" resultMap="XxlJobUser">
@@ -61,7 +58,7 @@
 		WHERE t.id = #{id}
 	</select>
 
-	<insert id="save" parameterType="com.xxl.job.admin.framework.model.XxlJobUser" useGeneratedKeys="true" keyProperty="id" >
+	<insert id="save" parameterType="com.xxl.job.admin.framework.model.XxlJobUser" useGeneratedKeys="true" keyProperty="id" keyColumn="id">
 		INSERT INTO xxl_job_user (
 			username,
 			password,

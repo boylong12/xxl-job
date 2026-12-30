@@ -7,6 +7,7 @@ import com.xxl.job.core.openapi.admin.AdminBiz;
 import com.xxl.job.core.openapi.admin.AdminJobBiz;
 import com.xxl.job.core.openapi.admin.dto.CallbackRequest;
 import com.xxl.job.core.openapi.admin.dto.JobAddRequest;
+import com.xxl.job.core.openapi.admin.dto.JobLogPageRequest;
 import com.xxl.job.core.openapi.admin.dto.JobOperateRequest;
 import com.xxl.job.core.openapi.admin.dto.JobTriggerRequest;
 import com.xxl.job.core.openapi.admin.dto.JobUpdateRequest;
@@ -102,6 +103,10 @@ public class OpenApiController {
                 case "triggerJob": {
                     JobTriggerRequest jobParam = GsonTool.fromJson(requestBody, JobTriggerRequest.class);
                     return adminJobBiz.triggerJob(jobParam);
+                }
+                case "pageJobLog": {
+                    JobLogPageRequest jobParam = GsonTool.fromJson(requestBody, JobLogPageRequest.class);
+                    return adminJobBiz.pageJobLog(jobParam);
                 }
                 default:
                     return Response.ofFail("invalid request, uri-mapping("+ uri +") not found.");

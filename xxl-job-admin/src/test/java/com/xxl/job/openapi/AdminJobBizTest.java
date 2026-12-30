@@ -3,10 +3,13 @@ package com.xxl.job.openapi;
 import com.xxl.job.core.constant.Const;
 import com.xxl.job.core.openapi.admin.AdminJobBiz;
 import com.xxl.job.core.openapi.admin.dto.JobAddRequest;
+import com.xxl.job.core.openapi.admin.dto.JobLogDTO;
+import com.xxl.job.core.openapi.admin.dto.JobLogPageRequest;
 import com.xxl.job.core.openapi.admin.dto.JobOperateRequest;
 import com.xxl.job.core.openapi.admin.dto.JobTriggerRequest;
 import com.xxl.job.core.openapi.admin.dto.JobUpdateRequest;
 import com.xxl.tool.http.HttpTool;
+import com.xxl.tool.response.PageModel;
 import com.xxl.tool.response.Response;
 import org.junit.jupiter.api.Test;
 import org.slf4j.Logger;
@@ -136,6 +139,25 @@ public class AdminJobBizTest {
         Response<String> returnT = adminJobBiz.removeJob(request);
         logger.info("removeJob response: {}", returnT);
         assertTrue(returnT.isSuccess());
+    }
+
+    @Test
+    public void pageJobLog() throws Exception {
+        AdminJobBiz adminJobBiz = buildClient();
+
+        JobLogPageRequest request = new JobLogPageRequest();
+        request.setOffset(0);
+        request.setPagesize(10);
+        request.setJobGroup(1);
+        request.setJobId(0);
+        request.setLogStatus(-1);
+        request.setFilterTime("2026-12-23 00:00:00 - 2026-12-30 23:59:59");
+
+        Response<PageModel<JobLogDTO>> returnT = adminJobBiz.pageJobLog(request);
+        logger.info("pageJobLog response: {}", returnT);
+        assertTrue(returnT.isSuccess());
+        assertNotNull(returnT.getData());
+        assertNotNull(returnT.getData().getData());
     }
 
 }

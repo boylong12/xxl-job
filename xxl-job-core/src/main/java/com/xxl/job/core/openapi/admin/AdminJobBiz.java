@@ -1,9 +1,12 @@
 package com.xxl.job.core.openapi.admin;
 
 import com.xxl.job.core.openapi.admin.dto.JobAddRequest;
+import com.xxl.job.core.openapi.admin.dto.JobLogDTO;
+import com.xxl.job.core.openapi.admin.dto.JobLogPageRequest;
 import com.xxl.job.core.openapi.admin.dto.JobOperateRequest;
 import com.xxl.job.core.openapi.admin.dto.JobTriggerRequest;
 import com.xxl.job.core.openapi.admin.dto.JobUpdateRequest;
+import com.xxl.tool.response.PageModel;
 import com.xxl.tool.response.Response;
 
 /**
@@ -42,5 +45,10 @@ public interface AdminJobBiz {
      * trigger a job manually once
      */
     Response<String> triggerJob(JobTriggerRequest request);
+
+    /**
+     * page query schedule logs, aligned with the admin job log list
+     */
+    Response<PageModel<JobLogDTO>> pageJobLog(JobLogPageRequest request);
 
 }

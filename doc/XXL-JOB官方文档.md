@@ -1922,7 +1922,7 @@ XXL-JOB 目标是一种跨平台、跨语言的任务调度规范和协议。
   - API列表：任务触发、任务终止、任务日志查询……等；
 - **任务管理（调度中心） RESTful API**：
   - 说明：调度中心提供给三方集成系统的API，用于任务管理；第三方可通过该API实现任务生命周期管理；
-  - API列表：任务新增、任务更新、任务删除、任务启动、任务停止、任务触发执行...等；
+  - API列表：任务新增、任务更新、任务删除、任务启动、任务停止、任务触发执行、调度日志查询...等；
 
 此处 RESTful API 主要用于非Java语言定制个性化执行器使用，实现跨语言。除此之外，如果有需要通过API操作调度中心，可以个性化扩展 “调度中心 RESTful API” 并使用。
 
@@ -2332,6 +2332,55 @@ Header：
     {
       "code": 200,          // 200 表示正常、其他失败
       "msg": null           // 错误提示消息
+    }
+```
+
+#### g、查询调度日志
+```
+说明：分页查询调度日志，筛选条件与调度中心「调度日志」页面 /joblog/pageList 一致
+
+------
+
+地址格式：{调度中心根地址}/api/pageJobLog
+
+Header：
+    XXL-JOB-ACCESS-TOKEN : {请求令牌}
+    XXL-JOB-APPNAME : {执行器AppName}
+
+请求数据格式如下，放置在 RequestBody 中，JSON格式：
+    {
+        "offset":0,                                                     // 起始行，选填，默认 0
+        "pagesize":10,                                                  // 每页条数，选填，默认 10
+        "jobGroup":1,                                                   // 执行器主键ID（必填）
+        "jobId":0,                                                      // 任务ID，0 表示该执行器下全部任务（必填）
+        "logStatus":-1,                                                 // 状态：-1 全部、1 成功、2 失败、3 进行中（必填）
+        "filterTime":"2026-12-23 00:00:00 - 2026-12-30 23:59:59"       // 调度时间，格式为“开始 - 结束”；为空或无法拆成两段时间时不按时间过滤（必填字段，值可空）
+    }
+
+响应数据格式：
+    {
+      "code": 200,                  // 200 表示正常、其他失败
+      "msg": null,
+      "data": {
+        "data": [{
+            "id": 1,                              // 调度日志ID
+            "jobGroup": 1,                        // 执行器主键ID
+            "jobId": 1,                           // 任务ID
+            "executorAddress": "127.0.0.1:9999",  // 执行器地址
+            "executorHandler": "demoJobHandler",  // 任务Handler
+            "executorParam": "",                  // 任务参数
+            "executorShardingParam": null,        // 分片参数
+            "executorFailRetryCount": 0,          // 失败重试次数
+            "triggerTime": "2026-12-30 15:48:00", // 调度时间，空则为 null
+            "triggerCode": 200,                   // 调度结果：200 成功，大于 0 且非 200 失败，0 表示未调度完成
+            "triggerMsg": null,                   // 调度备注
+            "handleTime": null,                   // 执行时间，空则为 null
+            "handleCode": 0,                      // 执行结果：200 成功，500 失败，0 表示执行中
+            "handleMsg": null,                    // 执行备注
+            "alarmStatus": 0                      // 告警状态
+        }],
+        "total": 1                    // 符合筛选条件的总记录数
+      }
     }
 ```
 

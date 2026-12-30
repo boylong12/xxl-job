@@ -1453,10 +1453,59 @@ The scheduling center provides API services for executors and business parties t
     2. Executor registration service;
     3. Executor registration remove services;
     4. Triggers a single execution service, and support the task to be triggered according to the business event;
+    5. Job management services, including add, update, remove, start, stop, trigger, and schedule-log paging query.
 
-The scheduling center API service location: com.xxl.job.core.openapi.AdminBiz.java
+The scheduling center API service location: com.xxl.job.core.openapi.admin.AdminBiz and com.xxl.job.core.openapi.admin.AdminJobBiz
 
-The scheduling center API service requests reference code：com.xxl.job.adminbiz.AdminBizTest.java
+The scheduling center API service requests reference code：com.xxl.job.openapi.AdminBizTest and com.xxl.job.openapi.AdminJobBizTest
+
+#### Schedule log paging query
+
+Query schedule logs with the same filters as the admin schedule-log page.
+
+```
+URL: {admin-address}/api/pageJobLog
+
+Header:
+    XXL-JOB-ACCESS-TOKEN : {access token}
+    XXL-JOB-APPNAME : {executor AppName}
+
+Request body, JSON:
+    {
+        "offset":0,                                                     // optional, default 0
+        "pagesize":10,                                                  // optional, default 10
+        "jobGroup":1,                                                   // executor id, required
+        "jobId":0,                                                      // job id, 0 means all jobs in the executor
+        "logStatus":-1,                                                 // -1 all, 1 success, 2 fail, 3 running
+        "filterTime":"2026-12-23 00:00:00 - 2026-12-30 23:59:59"       // trigger time range; blank or unparsable range skips time filter
+    }
+
+Response:
+    {
+      "code": 200,
+      "msg": null,
+      "data": {
+        "data": [{
+            "id": 1,
+            "jobGroup": 1,
+            "jobId": 1,
+            "executorAddress": "127.0.0.1:9999",
+            "executorHandler": "demoJobHandler",
+            "executorParam": "",
+            "executorShardingParam": null,
+            "executorFailRetryCount": 0,
+            "triggerTime": "2026-12-30 15:48:00",
+            "triggerCode": 200,
+            "triggerMsg": null,
+            "handleTime": null,
+            "handleCode": 0,
+            "handleMsg": null,
+            "alarmStatus": 0
+        }],
+        "total": 1
+      }
+    }
+```
 
 
 ## 6 Version update log
